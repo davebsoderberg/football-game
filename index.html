@@ -1,0 +1,2460 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a0d12" />
+  <title>Playbook Drill</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:wght@400;500;700&family=Archivo:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    html, body { margin: 0; padding: 0; background: #0a0d12; }
+    body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+    #root { min-height: 100dvh; }
+  </style>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel" data-presets="react">
+const { useState, useRef, useEffect, useCallback, useMemo } = React;
+
+
+// =============================================================================
+// FORMATIONS DATA
+// =============================================================================
+// Coordinate grid: x in 0..22 columns, y in 0..9 rows.
+// OL row = y:2. Q row = y:3. Backfield rows y:5, y:6, y:7.
+// Every formation defines all visible players. Y and F are the answers.
+
+// FORMATIONS DATA - REBUILT
+// New coordinate system:
+//   x: signed, -10 to +10, with 0.5 increments allowed. C is always at x=0.
+//   y: 0=LoS, 1=under-center / wing depth, 2=FB depth, 3=deep / shotgun QB depth.
+//      Half-steps allowed (e.g. y=0.5 for a player just off the line).
+//
+// Notes on the conventions used in the source PDF:
+//   - LT/LG/C/RG/RT always at y=0, x=-2,-1,0,1,2
+//   - Y is the tight end. By default attaches at x=3, y=0 (right end of line).
+//   - "RT" formations: TE on right, F directly behind C (regular FB depth)
+//   - "RT STRONG": F shifted right (behind RG, x=+1, y=2)
+//   - "RT WEAK": F shifted left (behind LG, x=-1, y=2)
+//   - "RT WING": F sits at wing position behind/outside Y (x=+3.5, y=1)
+//   - "RT OFF": F at off-back position (x=-2, y=1)
+//   - "RT BUNCH": Y inset off line (x=+2.5, y=0.5), F at wing (+3.5, y=1), Z further (+4, y=0.5)
+//   - "ROGER" formations: mirror image - X to far left, Z stacked just inside X
+//   - "GUN": Q in shotgun at y=3, T tailback next to Q
+//
+// Each play below: C is implicit at {0, 0}. We list every other player.
+
+const FORMATIONS = [
+  // HEARTS — base personnel grouping
+  { id:"hearts-rt", group:"HEARTS", name:"RT", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, Q:{x:0,y:1}, F:{x:0,y:2}, T:{x:0,y:3} } },
+  { id:"hearts-rt-strong", group:"HEARTS", name:"RT STRONG", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, Q:{x:0,y:1}, F:{x:1,y:2}, T:{x:0,y:3} } },
+  { id:"hearts-rt-weak", group:"HEARTS", name:"RT WEAK", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, Q:{x:0,y:1}, F:{x:-2,y:2}, T:{x:0,y:3} } },
+  { id:"hearts-rt-wing", group:"HEARTS", name:"RT WING", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, Q:{x:0,y:1}, F:{x:3.5,y:1}, T:{x:0,y:3} } },
+  { id:"hearts-rt-off", group:"HEARTS", name:"RT OFF", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, Q:{x:0,y:1}, F:{x:-2.5,y:1}, T:{x:0,y:3} } },
+  { id:"hearts-rt-bunch", group:"HEARTS", name:"RT BUNCH", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3.5,y:0}, Z:{x:4,y:1}, Q:{x:0,y:1}, F:{x:3,y:1}, T:{x:0,y:3} } },
+  { id:"hearts-rt-twins", group:"HEARTS", name:"RT TWINS", players:{
+    LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, X:{x:9.5,y:0}, Z:{x:7,y:1}, Q:{x:0,y:1}, F:{x:0,y:2}, T:{x:0,y:3} } },
+  { id:"hearts-roger-bunch", group:"HEARTS", name:"ROGER BUNCH", players:{
+    Z:{x:-4,y:1}, X:{x:-3.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Q:{x:0,y:1}, F:{x:-3,y:1}, T:{x:0,y:3} } },
+  { id:"hearts-roger-strong", group:"HEARTS", name:"ROGER STRONG", players:{
+    X:{x:-8.5,y:0}, Z:{x:-6,y:1}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Q:{x:0,y:1}, F:{x:1.5,y:2}, T:{x:0,y:3} } },
+  { id:"hearts-roger-strong-b", group:"HEARTS", name:"ROGER STRONG (B)", players:{
+    X:{x:-8.5,y:0}, Z:{x:-6,y:1}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Q:{x:0,y:1}, F:{x:1.5,y:2}, T:{x:0,y:3} } },
+  { id:"hearts-roger-wing", group:"HEARTS", name:"ROGER WING", players:{
+    X:{x:-8.5,y:0}, Z:{x:-6,y:1}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Q:{x:0,y:1}, F:{x:3.5,y:1}, T:{x:0,y:3} } },
+  { id:"hearts-roger-off", group:"HEARTS", name:"ROGER OFF", players:{
+    X:{x:-8.5,y:0}, Z:{x:-6,y:1}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Q:{x:0,y:1}, F:{x:-2.5,y:1}, T:{x:0,y:3} } },
+  { id:"hearts-gun-rt", group:"HEARTS", name:"GUN RT", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, F:{x:1.5,y:1}, Q:{x:0,y:3}, T:{x:1.5,y:3} } },
+  { id:"hearts-gun-rt-weak", group:"HEARTS", name:"GUN RT WEAK", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, F:{x:-1.5,y:1}, Q:{x:0,y:3}, T:{x:1.5,y:3} } },
+  { id:"hearts-gun-rt-oppo", group:"HEARTS", name:"GUN RT OPPO", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, F:{x:-1.5,y:1}, T:{x:-1.5,y:3}, Q:{x:0,y:3} } },
+  { id:"hearts-r", group:"HEARTS", name:"R", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Z:{x:8,y:0}, Q:{x:0,y:1}, Y:{x:2.5,y:1}, F:{x:0,y:2}, T:{x:0,y:3} } },
+
+  // ACE — second personnel grouping
+  { id:"ace-rt-wing", group:"ACE", name:"RT WING", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, Q:{x:0,y:1}, F:{x:3.5,y:1}, T:{x:0,y:3} } },
+  { id:"ace-rt-off", group:"ACE", name:"RT OFF", players:{
+    X:{x:-8.5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, Q:{x:0,y:1}, F:{x:-2.5,y:1}, T:{x:0,y:3} } },
+  { id:"ace-rt-on", group:"ACE", name:"RT ON", players:{
+    X:{x:-8.5,y:1}, F:{x:-3,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, Q:{x:0,y:1}, T:{x:0,y:3} } },
+  { id:"ace-roger-on", group:"ACE", name:"ROGER ON", players:{
+    X:{x:-8.5,y:1}, Z:{x:-5,y:1}, F:{x:-3,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Q:{x:0,y:1}, T:{x:0,y:3} } },
+  { id:"ace-gun-louie-on", group:"ACE", name:"GUN LOUIE ON", players:{
+    Y:{x:-3,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, F:{x:3,y:0}, Z:{x:7,y:1}, X:{x:10,y:1}, Q:{x:0,y:3}, T:{x:1.5,y:3} } },
+  { id:"ace-roger-off", group:"ACE", name:"ROGER OFF", players:{
+    X:{x:-10,y:0}, Z:{x:-6.5,y:1}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, F:{x:-2.5,y:1}, Q:{x:0,y:1}, T:{x:0,y:3} } },
+  { id:"ace-roger-wing", group:"ACE", name:"ROGER WING", players:{
+    X:{x:-10,y:0}, Z:{x:-6.5,y:1}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Q:{x:0,y:1}, F:{x:3.5,y:1}, T:{x:0,y:3} } },
+  { id:"ace-rt-out", group:"ACE", name:"RT OUT", players:{
+    X:{x:-10,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, F:{x:-6.5,y:1}, Q:{x:0,y:1}, T:{x:0,y:3} } },
+  { id:"ace-rt-wide", group:"ACE", name:"RT WIDE", players:{
+    X:{x:-9,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:10,y:1}, F:{x:6.5,y:1}, Q:{x:0,y:1}, T:{x:0,y:3} } },
+
+  // SPADES — third personnel grouping
+  { id:"spades-rt-out", group:"SPADES", name:"RT OUT", players:{
+    X:{x:-8,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, F:{x:-5.5,y:1}, Q:{x:0,y:1}, T:{x:0,y:3} } },
+  { id:"spades-rt-wide", group:"SPADES", name:"RT WIDE", players:{
+    X:{x:-8,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:9.5,y:1}, F:{x:6,y:1}, Q:{x:0,y:1}, T:{x:0,y:3} } },
+  { id:"spades-roger-out", group:"SPADES", name:"ROGER OUT", players:{
+    X:{x:-10,y:0}, Z:{x:-7.5,y:1}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, F:{x:-5,y:1}, Q:{x:0,y:1}, T:{x:0,y:3} } },
+  { id:"spades-trips-rt", group:"SPADES", name:"TRIPS RT", players:{
+    X:{x:-8,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Z:{x:9,y:0}, Y:{x:4,y:1}, F:{x:6,y:1}, Q:{x:0,y:3}, T:{x:1.5,y:3} } },
+  { id:"spades-rt-wing", group:"SPADES", name:"RT WING", players:{
+    X:{x:-8,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:7,y:1}, F:{x:3.5,y:1}, Q:{x:0,y:1}, T:{x:0,y:2} } },
+  { id:"spades-rt-off", group:"SPADES", name:"RT OFF", players:{
+    X:{x:-8,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, F:{x:-3,y:1}, Q:{x:0,y:1}, T:{x:0,y:3} } },
+  { id:"spades-river", group:"SPADES", name:"RIVER", players:{
+    X:{x:-9,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Z:{x:8,y:0}, Y:{x:4,y:1}, F:{x:-6,y:1}, Q:{x:0,y:3}, T:{x:1.5,y:3} } },
+  { id:"spades-gun-roger-flex", group:"SPADES", name:"GUN ROGER FLEX", players:{
+    X:{x:-10,y:0}, Z:{x:-7.5,y:1}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:6,y:0}, F:{x:-5,y:1}, Q:{x:0,y:3}, T:{x:1.5,y:3} } },
+  { id:"spades-ricky", group:"SPADES", name:"RICKY", players:{
+    X:{x:-6,y:1}, F:{x:-5,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Z:{x:6,y:0}, Y:{x:3,y:1}, Q:{x:0,y:1}, T:{x:0,y:3} } },
+  { id:"spades-r-wide", group:"SPADES", name:"R WIDE", players:{
+    X:{x:-8,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Z:{x:8,y:0}, Y:{x:3,y:1}, F:{x:5,y:1}, Q:{x:0,y:1}, T:{x:0,y:3} } },
+
+  // CLUBS — fourth personnel grouping
+  { id:"clubs-rt", group:"CLUBS", name:"RT", players:{
+    X:{x:-3,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, Q:{x:0,y:1}, F:{x:0,y:2}, T:{x:0,y:3} } },
+  { id:"clubs-rt-strong", group:"CLUBS", name:"RT STRONG", players:{
+    X:{x:-3,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, Q:{x:0,y:1}, F:{x:1.5,y:2}, T:{x:0,y:3} } },
+  { id:"clubs-gun-rt", group:"CLUBS", name:"GUN RT", players:{
+    X:{x:-3,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, F:{x:1.5,y:1}, Q:{x:0,y:3}, T:{x:1.5,y:3} } },
+  { id:"clubs-rt-split", group:"CLUBS", name:"RT SPLIT", players:{
+    X:{x:-3,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, F:{x:-1.5,y:2}, Q:{x:0,y:2}, T:{x:1.5,y:2} } },
+  { id:"clubs-roger", group:"CLUBS", name:"ROGER", players:{
+    Z:{x:-6,y:1}, X:{x:-3,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Q:{x:0,y:1}, F:{x:0,y:2}, T:{x:0,y:3} } },
+  { id:"clubs-rt-pairs", group:"CLUBS", name:"RT PAIRS", players:{
+    LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, X:{x:3.5,y:1}, Z:{x:8,y:0}, Q:{x:0,y:1}, F:{x:0,y:2}, T:{x:0,y:3} } },
+  { id:"clubs-roger-pairs", group:"CLUBS", name:"ROGER PAIRS", players:{
+    Z:{x:-8,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, X:{x:3.5,y:1}, Q:{x:0,y:1}, F:{x:0,y:2}, T:{x:0,y:3} } },
+  { id:"clubs-rt-wing", group:"CLUBS", name:"RT WING", players:{
+    X:{x:-3,y:0}, LT:{x:-2,y:0}, LG:{x:-1,y:0}, C:{x:0,y:0}, RG:{x:1,y:0}, RT:{x:2,y:0}, Y:{x:3,y:0}, Z:{x:8,y:1}, Q:{x:0,y:1}, F:{x:3.5,y:1}, T:{x:0,y:3} } },
+];
+
+// =============================================================================
+// PASS GAME — image-based name recognition drill.
+// Each entry's `name` is also the filename (./img/<name>.jpg).
+// =============================================================================
+const PASS_PLAYS = [
+  "Bench", "Blue-Brown", "Comeback", "Coni", "Crash", "Crook", "Cross",
+  "Cruise", "Curl", "Dagger", "Dancer", "Drive", "Gold", "Hitch", "Mesh",
+  "Poster", "Race Out", "Salute", "Scat", "Shallow", "Skinny", "Slice",
+  "Smash", "Smoke", "Spacing", "Spot", "Stick", "Stop", "Under", "Verts",
+].map(name => ({ id: name, name, img: `./img/${encodeURIComponent(name)}.jpg` }));
+
+// =============================================================================
+// LAYOUT CONSTANTS
+// =============================================================================
+//
+// Coordinate system:
+//   x: signed, -10..+10, step 0.5 allowed. Center is always at x=0.
+//   y: 0=LoS, 1=under-center / wing depth, 2=FB depth, 3=deep / shotgun depth.
+//   Half-steps in y allowed too (e.g. 0.5 for slightly-off-line).
+//
+// Each integer column is CELL svg units apart. Half-step columns sit on
+// the dashed sub-grid. The field spans 21 integer columns.
+
+const CELL = 60;
+const COL_MIN = -10;
+const COL_MAX = 10;
+const ROW_MIN = -0.5;   // a bit of visual headroom above LoS
+const ROW_MAX = 3.5;    // a bit of visual room below the deep back row
+
+const FIELD_W = (COL_MAX - COL_MIN + 1) * CELL;       // 21 * 60 = 1260
+const FIELD_H = (ROW_MAX - ROW_MIN + 1) * CELL;       // 5 * 60 = 300
+
+// Token radius
+const R = 22;
+
+// Convert formation coord -> SVG center pixel
+const gx = (x) => (x - COL_MIN) * CELL + CELL / 2;
+const gy = (y) => (y - ROW_MIN) * CELL + CELL / 2;
+
+// Inverse: SVG pixel -> formation coord
+const ungx = (px) => (px - CELL / 2) / CELL + COL_MIN;
+const ungy = (py) => (py - CELL / 2) / CELL + ROW_MIN;
+
+// Snap to grid: x in 0.5 increments [-10,10], y integer-only [0,3] (rows can't overlap)
+const snapX = (x) => Math.max(COL_MIN, Math.min(COL_MAX, Math.round(x * 2) / 2));
+const snapY = (y) => Math.max(0, Math.min(3, Math.round(y)));
+
+// =============================================================================
+// EDITS STORE (debug-view position fixes, persisted to localStorage)
+// =============================================================================
+const EDITS_STORAGE_KEY = "playbook-drill-edits-v1";
+
+function loadEdits() {
+  try {
+    const raw = localStorage.getItem(EDITS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch { return {}; }
+}
+
+function saveEdits(edits) {
+  try { localStorage.setItem(EDITS_STORAGE_KEY, JSON.stringify(edits)); } catch {}
+}
+
+// Merge edits map into base FORMATIONS, preserving original player key order.
+function applyEdits(formations, edits) {
+  if (!edits || Object.keys(edits).length === 0) return formations;
+  return formations.map(f => {
+    const fEdits = edits[f.id];
+    if (!fEdits) return f;
+    const players = {};
+    for (const k of Object.keys(f.players)) {
+      players[k] = fEdits[k] ? { ...f.players[k], ...fEdits[k] } : f.players[k];
+    }
+    return { ...f, players };
+  });
+}
+
+// Serialize FORMATIONS in the same compact style as the source file.
+function serializeFormations(formations) {
+  const groupComments = {
+    HEARTS: "// HEARTS — base personnel grouping",
+    ACE:    "// ACE — second personnel grouping",
+    SPADES: "// SPADES — third personnel grouping",
+    CLUBS:  "// CLUBS — fourth personnel grouping",
+  };
+  const lines = ["const FORMATIONS = ["];
+  let lastGroup = null;
+  for (const f of formations) {
+    if (f.group !== lastGroup) {
+      if (lastGroup !== null) lines.push("");
+      lines.push("  " + (groupComments[f.group] || `// ${f.group}`));
+      lastGroup = f.group;
+    }
+    const playerStr = Object.entries(f.players)
+      .map(([k, p]) => `${k}:{x:${p.x},y:${p.y}}`).join(", ");
+    lines.push(`  { id:"${f.id}", group:"${f.group}", name:"${f.name}", players:{`);
+    lines.push(`    ${playerStr} } },`);
+  }
+  lines.push("];");
+  return lines.join("\n");
+}
+
+// =============================================================================
+// SHUFFLE
+// =============================================================================
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// =============================================================================
+// MAIN APP
+// =============================================================================
+function PlaybookDrill() {
+  const [screen, setScreen] = useState("start"); // start | play | results | debug
+  const [gameMode, setGameMode] = useState("formations"); // formations | passgame
+  const [order, setOrder] = useState([]);
+  const [idx, setIdx] = useState(0);
+  const [score, setScore] = useState(0);
+  const [attempts, setAttempts] = useState(0); // total guesses (incl wrongs)
+  const [edits, setEdits] = useState(() => loadEdits());
+
+  // Persist edits to localStorage on every change
+  useEffect(() => { saveEdits(edits); }, [edits]);
+
+  // Effective formations = base FORMATIONS with user edits applied
+  const formations = useMemo(() => applyEdits(FORMATIONS, edits), [edits]);
+
+  const startGame = useCallback((mode) => {
+    let pool = formations;
+    if (mode !== "all") pool = formations.filter(f => f.group === mode);
+    setGameMode("formations");
+    setOrder(shuffle(pool));
+    setIdx(0);
+    setScore(0);
+    setAttempts(0);
+    setScreen("play");
+  }, [formations]);
+
+  const startPassGame = useCallback(() => {
+    setGameMode("passgame");
+    setOrder(shuffle(PASS_PLAYS));
+    setIdx(0);
+    setScore(0);
+    setAttempts(0);
+    setScreen("play");
+  }, []);
+
+  const onAnswered = useCallback((wasFirstTry) => {
+    if (wasFirstTry) setScore(s => s + 1);
+    setAttempts(a => a + 1);
+  }, []);
+
+  const onNext = useCallback(() => {
+    if (idx + 1 >= order.length) {
+      setScreen("results");
+    } else {
+      setIdx(i => i + 1);
+    }
+  }, [idx, order.length]);
+
+  const restart = useCallback(() => setScreen("start"), []);
+  const openDebug = useCallback(() => setScreen("debug"), []);
+
+  return (
+    <div className="app">
+      <Style />
+      {screen === "start" && (
+        <StartScreen
+          onStart={startGame}
+          onStartPassGame={startPassGame}
+          onOpenDebug={openDebug}
+          initialTab={gameMode === "passgame" ? "passgame" : "formations"}
+        />
+      )}
+      {screen === "play" && order.length > 0 && gameMode === "formations" && (
+        <PlayScreen
+          formation={order[idx]}
+          index={idx}
+          total={order.length}
+          onAnswered={onAnswered}
+          onNext={onNext}
+          onQuit={restart}
+        />
+      )}
+      {screen === "play" && order.length > 0 && gameMode === "passgame" && (
+        <PassGameScreen
+          play={order[idx]}
+          index={idx}
+          total={order.length}
+          onAnswered={onAnswered}
+          onNext={onNext}
+          onQuit={restart}
+        />
+      )}
+      {screen === "results" && (
+        <ResultsScreen
+          score={score}
+          total={order.length}
+          attempts={attempts}
+          onRestart={restart}
+        />
+      )}
+      {screen === "debug" && (
+        <DebugScreen
+          onBack={restart}
+          formations={formations}
+          edits={edits}
+          setEdits={setEdits}
+        />
+      )}
+    </div>
+  );
+}
+
+// =============================================================================
+// START SCREEN
+// =============================================================================
+function StartScreen({ onStart, onStartPassGame, onOpenDebug, initialTab }) {
+  const [tab, setTab] = useState(initialTab || "formations"); // formations | passgame
+  const groups = ["HEARTS", "ACE", "SPADES", "CLUBS"];
+  const counts = useMemo(() => {
+    const c = {};
+    for (const f of FORMATIONS) c[f.group] = (c[f.group] || 0) + 1;
+    return c;
+  }, []);
+
+  return (
+    <div className="screen start">
+      <div className="gameTabs" role="tablist">
+        <button
+          role="tab"
+          aria-selected={tab === "formations"}
+          className={`gameTab${tab === "formations" ? " active" : ""}`}
+          onClick={() => setTab("formations")}
+        >Formations</button>
+        <button
+          role="tab"
+          aria-selected={tab === "passgame"}
+          className={`gameTab${tab === "passgame" ? " active" : ""}`}
+          onClick={() => setTab("passgame")}
+        >Pass Game</button>
+      </div>
+
+      {tab === "formations" ? (
+        <>
+          <div className="hero">
+            <div className="kicker">TIGHT END · FULLBACK DRILL</div>
+            <h1 className="title">PLAY<br/>BOOK</h1>
+            <div className="subtitle">Drag <b>Y</b> and <b>F</b> into position.<br/>Learn every formation.</div>
+          </div>
+
+          <div className="modeStack">
+            <button className="modeBtn primary" onClick={() => onStart("all")}>
+              <span className="modeName">FULL PLAYBOOK</span>
+              <span className="modeMeta">{FORMATIONS.length} plays</span>
+            </button>
+            {groups.map(g => (
+              <button key={g} className="modeBtn" onClick={() => onStart(g)}>
+                <span className="modeName">{g}</span>
+                <span className="modeMeta">{counts[g]} plays</span>
+              </button>
+            ))}
+          </div>
+
+          <button className="debugLink" onClick={onOpenDebug}>
+            View all plays (debug) →
+          </button>
+
+          <div className="tip">Built for {"\u2068"}#88{"\u2069"} · drill the playbook before Friday lights.</div>
+        </>
+      ) : (
+        <>
+          <div className="hero">
+            <div className="kicker">PASS CONCEPT DRILL</div>
+            <h1 className="title">PASS<br/>GAME</h1>
+            <div className="subtitle">Tap the right name for each<br/>pass concept on the card.</div>
+          </div>
+
+          <div className="modeStack">
+            <button className="modeBtn primary" onClick={onStartPassGame}>
+              <span className="modeName">START</span>
+              <span className="modeMeta">{PASS_PLAYS.length} concepts</span>
+            </button>
+          </div>
+
+          <div className="tip">Built for {"\u2068"}#88{"\u2069"} · know the names cold.</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// =============================================================================
+// PLAY SCREEN
+// =============================================================================
+function PlayScreen({ formation, index, total, onAnswered, onNext, onQuit }) {
+  const [placed, setPlaced] = useState({}); // { Y: {x,y}, F: {x,y} }
+  const [verdict, setVerdict] = useState(null); // null | "correct" | "wrong"
+  const [wrongOnce, setWrongOnce] = useState(false);
+  const [shake, setShake] = useState(false);
+
+  // Reset state when formation changes
+  useEffect(() => {
+    setPlaced({});
+    setVerdict(null);
+    setWrongOnce(false);
+    setShake(false);
+  }, [formation.id]);
+
+  // The set of valid drop slots (every player position EXCEPT Y and F belongs to fixed players).
+  // Drop targets = the answer positions for Y and F. But to allow trying wrong, we let users
+  // drop on ANY non-fixed position spot. We'll derive a list of candidate slots:
+  // every player position in the formation. Fixed slots show their fixed letter.
+  // Y and F slots are the empty drop targets.
+
+  // The center is the only labeled/filled position. Everything else is an unlabeled
+  // empty circle that's a candidate drop slot.
+  const centerPos = useMemo(() => formation.players.C, [formation]);
+
+  const answers = useMemo(() => ({
+    Y: formation.players.Y,
+    F: formation.players.F,
+  }), [formation]);
+
+  // Build candidate drop slots: every player position EXCEPT the center.
+  // The user must figure out which slot is Y and which is F among ~10 options.
+  // We deduplicate by coordinate in case any two players share a position.
+  const dropSlots = useMemo(() => {
+    const seen = new Set();
+    const slots = [];
+    for (const [label, pos] of Object.entries(formation.players)) {
+      if (label === "C") continue;
+      const key = `${pos.x},${pos.y}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      slots.push({ pos });
+    }
+    return slots;
+  }, [formation]);
+
+  const tryPlace = useCallback((token, slotIndex) => {
+    if (verdict === "correct") return;
+    const slot = dropSlots[slotIndex];
+    if (!slot) return;
+    setPlaced(p => {
+      // Move any other token off this slot
+      const next = { ...p };
+      for (const k of Object.keys(next)) {
+        if (next[k] && next[k].slotIndex === slotIndex) delete next[k];
+      }
+      next[token] = { ...slot.pos, slotIndex };
+      return next;
+    });
+  }, [dropSlots, verdict]);
+
+  const removePlaced = useCallback((token) => {
+    if (verdict === "correct") return;
+    setPlaced(p => {
+      const next = { ...p };
+      delete next[token];
+      return next;
+    });
+  }, [verdict]);
+
+  // Auto-check when both tokens placed
+  useEffect(() => {
+    if (verdict === "correct") return;
+    if (placed.Y && placed.F) {
+      const yOk = placed.Y.x === answers.Y.x && placed.Y.y === answers.Y.y;
+      const fOk = placed.F.x === answers.F.x && placed.F.y === answers.F.y;
+      if (yOk && fOk) {
+        setVerdict("correct");
+        onAnswered(!wrongOnce);
+      } else {
+        setVerdict("wrong");
+        setWrongOnce(true);
+        setShake(true);
+        setTimeout(() => setShake(false), 500);
+      }
+    } else {
+      setVerdict(null);
+    }
+    // eslint-disable-next-line
+  }, [placed.Y, placed.F]);
+
+  const tryAgain = useCallback(() => {
+    setPlaced({});
+    setVerdict(null);
+  }, []);
+
+  return (
+    <div className="screen play">
+      <Header
+        index={index}
+        total={total}
+        group={formation.group}
+        onQuit={onQuit}
+      />
+
+      <div className="playName">{formation.name}</div>
+      <div className="groupBadge">{formation.group}</div>
+
+      <FieldArea
+        formation={formation}
+        centerPos={centerPos}
+        dropSlots={dropSlots}
+        placed={placed}
+        verdict={verdict}
+        shake={shake}
+        onDropToSlot={tryPlace}
+        onRemove={removePlaced}
+      />
+
+      <Drawer
+        placed={placed}
+        verdict={verdict}
+        onDropToSlot={tryPlace}
+        onRemove={removePlaced}
+      />
+
+      <Verdict
+        verdict={verdict}
+        onTryAgain={tryAgain}
+        onNext={onNext}
+        wrongOnce={wrongOnce}
+      />
+    </div>
+  );
+}
+
+// =============================================================================
+// HEADER
+// =============================================================================
+function Header({ index, total, group, onQuit }) {
+  const pct = ((index) / total) * 100;
+  return (
+    <div className="header">
+      <button className="quitBtn" onClick={onQuit} aria-label="Quit">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+          <path d="M6 6L18 18M18 6L6 18"/>
+        </svg>
+      </button>
+      <div className="progressTrack">
+        <div className="progressFill" style={{ width: `${pct}%` }} />
+        <div className="progressLabel">{index + 1} / {total}</div>
+      </div>
+    </div>
+  );
+}
+
+// =============================================================================
+// FIELD AREA: scrollable formation + minimap
+// =============================================================================
+function FieldArea({ formation, centerPos, dropSlots, placed, verdict, shake, onDropToSlot, onRemove }) {
+  const scrollRef = useRef(null);
+  const [scroll, setScroll] = useState({ left: 0, viewport: 0, content: 0 });
+  const [dragOverSlot, setDragOverSlot] = useState(null);
+
+  // Compute extents of the formation (used for the minimap viewport rectangle)
+  const bounds = useMemo(() => {
+    let minX = COL_MAX, maxX = COL_MIN, minY = ROW_MAX, maxY = ROW_MIN;
+    for (const p of Object.values(formation.players)) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y);
+      maxY = Math.max(maxY, p.y);
+    }
+    return {
+      minX: Math.max(COL_MIN, minX - 0.5),
+      maxX: Math.min(COL_MAX, maxX + 0.5),
+      minY: Math.max(ROW_MIN, minY - 0.5),
+      maxY: Math.min(ROW_MAX, maxY + 0.5),
+    };
+  }, [formation]);
+
+  const updateScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setScroll({
+      left: el.scrollLeft,
+      viewport: el.clientWidth,
+      content: el.scrollWidth,
+    });
+  }, []);
+
+  useEffect(() => {
+    updateScroll();
+    const el = scrollRef.current;
+    if (!el) return;
+    el.addEventListener("scroll", updateScroll, { passive: true });
+    const ro = new ResizeObserver(updateScroll);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", updateScroll);
+      ro.disconnect();
+    };
+  }, [updateScroll]);
+
+  // On formation change, scroll so the Center (x=0) is dead-center in the viewport.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    // x=0 (the center of the formation grid) sits at this fraction of the SVG's content
+    const fraction = (0 - COL_MIN) / (COL_MAX - COL_MIN); // = 10/20 = 0.5
+    const target = Math.max(0, fraction * el.scrollWidth - el.clientWidth / 2);
+    el.scrollTo({ left: target, behavior: "instant" in el ? "instant" : "auto" });
+    requestAnimationFrame(updateScroll);
+  }, [formation.id, updateScroll]);
+
+  // Pointer-based drag handling for SVG: dropZones detect pointer overlap
+  const fieldRef = useRef(null);
+
+  // Helper: get SVG point from a clientX/clientY
+  const screenToSvg = useCallback((clientX, clientY) => {
+    const svg = fieldRef.current;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    const x = ((clientX - rect.left) / rect.width) * FIELD_W;
+    const y = ((clientY - rect.top) / rect.height) * FIELD_H;
+    return { x, y };
+  }, []);
+
+  // Find nearest open drop slot within threshold
+  const findNearestSlot = useCallback((sx, sy) => {
+    let best = -1;
+    let bestDist = Infinity;
+    dropSlots.forEach((s, i) => {
+      const dx = sx - gx(s.pos.x);
+      const dy = sy - gy(s.pos.y);
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    });
+    // threshold: tight enough that empty space doesn't snap, loose enough
+    // that a fingertip near a position lands on it.
+    if (bestDist < CELL * 0.6) return best;
+    return -1;
+  }, [dropSlots]);
+
+  // Expose hover testing for global drag handlers
+  useEffect(() => {
+    const handler = (e) => {
+      if (!e.detail) return;
+      const { clientX, clientY } = e.detail;
+      const pt = screenToSvg(clientX, clientY);
+      if (!pt) return setDragOverSlot(null);
+      const nearest = findNearestSlot(pt.x, pt.y);
+      setDragOverSlot(nearest >= 0 ? nearest : null);
+    };
+    window.addEventListener("dragover-svg", handler);
+    return () => window.removeEventListener("dragover-svg", handler);
+  }, [screenToSvg, findNearestSlot]);
+
+  useEffect(() => {
+    const handler = (e) => {
+      if (!e.detail) return;
+      const { token, clientX, clientY } = e.detail;
+      const pt = screenToSvg(clientX, clientY);
+      if (!pt) return;
+      const nearest = findNearestSlot(pt.x, pt.y);
+      if (nearest >= 0) {
+        onDropToSlot(token, nearest);
+      }
+      setDragOverSlot(null);
+    };
+    window.addEventListener("drop-svg", handler);
+    return () => window.removeEventListener("drop-svg", handler);
+  }, [screenToSvg, findNearestSlot, onDropToSlot]);
+
+  return (
+    <div className="fieldArea">
+      <Minimap formation={formation} bounds={bounds} scroll={scroll} scrollRef={scrollRef} />
+
+      <div
+        ref={scrollRef}
+        className={`fieldScroll ${shake ? "shake" : ""} ${verdict === "correct" ? "correct" : ""} ${verdict === "wrong" ? "wrong" : ""}`}
+      >
+        <svg
+          ref={fieldRef}
+          viewBox={`0 0 ${FIELD_W} ${FIELD_H}`}
+          className="fieldSvg"
+          preserveAspectRatio="xMidYMid meet"
+        >
+          {/* Field hash marks / yard lines */}
+          <FieldGrid />
+
+          {/* Line of scrimmage — runs through the OL row at y=0 */}
+          <line x1="0" y1={gy(0) - CELL / 2 - 4} x2={FIELD_W} y2={gy(0) - CELL / 2 - 4}
+                stroke="rgba(255,255,255,0.10)" strokeWidth="2" strokeDasharray="6 8" />
+
+          {/* Open candidate drop slots — every position except the center.
+              All look identical until hovered or filled. */}
+          {dropSlots.map((s, i) => {
+            const filledBy = Object.entries(placed).find(([_, v]) => v.slotIndex === i);
+            const isHover = dragOverSlot === i && !filledBy;
+            return (
+              <DropSlot
+                key={i}
+                x={gx(s.pos.x)}
+                y={gy(s.pos.y)}
+                isHover={isHover}
+                isFilled={!!filledBy}
+              />
+            );
+          })}
+
+          {/* Center — the only filled, identifiable position */}
+          <CenterToken x={gx(centerPos.x)} y={gy(centerPos.y)} />
+
+          {/* Placed tokens (Y / F) */}
+          {Object.entries(placed).map(([token, pos]) => (
+            <PlacedToken
+              key={token}
+              token={token}
+              x={gx(pos.x)}
+              y={gy(pos.y)}
+              correct={verdict === "correct"}
+              wrong={verdict === "wrong"}
+              onTap={() => onRemove(token)}
+            />
+          ))}
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+// =============================================================================
+// MINIMAP
+// =============================================================================
+function Minimap({ formation, bounds, scroll, scrollRef }) {
+  const W = 220;
+  const H = 80;
+  // Map formation coords (-10..10 horizontal, -0.5..3.5 vertical) to minimap pixels
+  const xRange = COL_MAX - COL_MIN;     // 20
+  const yRange = ROW_MAX - ROW_MIN;     // 4
+  const mx = (x) => ((x - COL_MIN) / xRange) * W;
+  const my = (y) => ((y - ROW_MIN) / yRange) * H;
+
+  // Viewport rectangle reflects current horizontal scroll
+  const ratio = scroll.content > 0 ? scroll.viewport / scroll.content : 1;
+  const left = scroll.content > 0 ? scroll.left / scroll.content : 0;
+  const vpW = Math.max(8, ratio * W);
+  const vpX = left * W;
+
+  const onMinimapPointerDown = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const handle = (clientX) => {
+      const px = clientX - rect.left;
+      const fraction = Math.max(0, Math.min(1, px / rect.width));
+      const el = scrollRef.current;
+      if (!el) return;
+      const target = fraction * el.scrollWidth - el.clientWidth / 2;
+      el.scrollLeft = Math.max(0, target);
+    };
+    handle(e.clientX);
+    const move = (ev) => handle(ev.clientX);
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  return (
+    <div className="minimapWrap">
+      <svg
+        className="minimap"
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
+        onPointerDown={onMinimapPointerDown}
+      >
+        {/* center column highlight + line of scrimmage marker */}
+        <rect
+          x={mx(0) - 1}
+          y={0}
+          width={2}
+          height={H}
+          fill="rgba(255,255,255,0.08)"
+        />
+        <line x1="0" y1={my(0) - 0.5} x2={W} y2={my(0) - 0.5}
+              stroke="rgba(255,255,255,0.12)" strokeDasharray="3 3" strokeWidth="0.5" />
+        {/* dots for every player — all uniform except the center */}
+        {Object.entries(formation.players).map(([label, pos]) => {
+          const isC = label === "C";
+          return (
+            <circle
+              key={label}
+              cx={mx(pos.x)}
+              cy={my(pos.y)}
+              r={isC ? 3.5 : 2.5}
+              fill={isC ? "#fff" : "rgba(255,255,255,0.55)"}
+            />
+          );
+        })}
+        {/* viewport rectangle */}
+        <rect
+          x={vpX}
+          y={0.5}
+          width={vpW}
+          height={H - 1}
+          fill="rgba(255,255,255,0.05)"
+          stroke="var(--accent)"
+          strokeWidth="1.5"
+          rx="2"
+        />
+      </svg>
+    </div>
+  );
+}
+
+// =============================================================================
+// FIELD GRID DECORATION
+// =============================================================================
+function FieldGrid() {
+  // Vertical lines for each integer column (subtle solid),
+  // plus dashed lines at the half-step positions (more subtle still).
+  // The center column (x=0) gets a faint highlighted stripe.
+  const elements = [];
+
+  // Center column highlight (x = 0)
+  const centerX = gx(0);
+  elements.push(
+    <rect key="center-stripe"
+      x={centerX - CELL / 2}
+      y={0}
+      width={CELL}
+      height={FIELD_H}
+      fill="rgba(255,255,255,0.018)"
+    />
+  );
+
+  // Integer column lines
+  for (let col = COL_MIN; col <= COL_MAX; col++) {
+    const cx = gx(col);
+    elements.push(
+      <line key={`v${col}`}
+        x1={cx} y1={0} x2={cx} y2={FIELD_H}
+        stroke="rgba(255,255,255,0.04)" strokeWidth="1" />
+    );
+  }
+
+  // Half-step (dashed) lines
+  for (let col = COL_MIN; col < COL_MAX; col++) {
+    const cx = gx(col + 0.5);
+    elements.push(
+      <line key={`h${col}`}
+        x1={cx} y1={0} x2={cx} y2={FIELD_H}
+        stroke="rgba(255,255,255,0.025)"
+        strokeWidth="1"
+        strokeDasharray="4 6" />
+    );
+  }
+
+  return <g className="fieldGrid">{elements}</g>;
+}
+
+// =============================================================================
+// FIXED TOKEN (X, Z, Q, T, OL etc.)
+// =============================================================================
+function CenterToken({ x, y }) {
+  // The only identifiable position on the field — a filled black dot.
+  // Everything else is an unlabeled outlined circle the user must puzzle out.
+  return (
+    <circle cx={x} cy={y} r={R} fill="var(--fg)" stroke="rgba(255,255,255,0.85)" strokeWidth="2" />
+  );
+}
+
+// =============================================================================
+// DROP SLOT — every position on the field except the center.
+// Default state: matches the OL aesthetic (white-outlined empty circle).
+// Hover state: red accent lights up to show snap target.
+// Filled state: hidden (the placed token renders on top instead).
+// =============================================================================
+function DropSlot({ x, y, isHover, isFilled }) {
+  if (isFilled) return null;
+  if (isHover) {
+    return (
+      <g className="dropSlot">
+        <circle
+          cx={x} cy={y} r={R + 4}
+          fill="rgba(220,68,68,0.18)"
+          stroke="var(--accent)"
+          strokeWidth="2.5"
+          className="dropPulse"
+        />
+      </g>
+    );
+  }
+  // Default: unlabeled outlined circle, identical to every other open position.
+  return (
+    <circle cx={x} cy={y} r={R} fill="none" stroke="rgba(255,255,255,0.85)" strokeWidth="2.5" />
+  );
+}
+
+// =============================================================================
+// PLACED TOKEN (Y or F that's been dropped)
+// =============================================================================
+function PlacedToken({ token, x, y, correct, wrong, onTap }) {
+  return (
+    <g
+      className={`placedToken ${correct ? "tCorrect" : ""} ${wrong ? "tWrong" : ""}`}
+      onClick={onTap}
+      style={{ cursor: correct ? "default" : "pointer" }}
+    >
+      <circle cx={x} cy={y} r={R}
+        fill={correct ? "var(--good)" : wrong ? "var(--accent)" : "var(--placed)"}
+        stroke={correct ? "var(--good)" : wrong ? "var(--accent)" : "rgba(255,255,255,0.95)"}
+        strokeWidth="2.5"
+      />
+      <text x={x} y={y}
+        textAnchor="middle" dominantBaseline="central"
+        style={{ fontSize: 24, fontWeight: 800, fill: "#0b0f14" }}
+      >{token}</text>
+    </g>
+  );
+}
+
+// =============================================================================
+// DRAWER (drag from here)
+// =============================================================================
+function Drawer({ placed, verdict, onDropToSlot, onRemove }) {
+  return (
+    <div className="drawer">
+      <div className="drawerLabel">DRAG INTO POSITION</div>
+      <div className="drawerTokens">
+        <DraggableToken token="Y" subtitle="Tight End" placed={!!placed.Y} onRemove={() => onRemove("Y")} disabled={verdict === "correct"} />
+        <DraggableToken token="F" subtitle="Fullback" placed={!!placed.F} onRemove={() => onRemove("F")} disabled={verdict === "correct"} />
+      </div>
+    </div>
+  );
+}
+
+function DraggableToken({ token, subtitle, placed, onRemove, disabled }) {
+  const ref = useRef(null);
+  const [dragging, setDragging] = useState(false);
+  const [ghost, setGhost] = useState(null); // {x, y} viewport coords
+
+  const onPointerDown = (e) => {
+    if (disabled) return;
+    if (placed) {
+      // Re-pick: remove from board and start drag from finger position
+      onRemove();
+    }
+    e.preventDefault();
+    setDragging(true);
+    setGhost({ x: e.clientX, y: e.clientY });
+
+    const move = (ev) => {
+      setGhost({ x: ev.clientX, y: ev.clientY });
+      window.dispatchEvent(new CustomEvent("dragover-svg", {
+        detail: { clientX: ev.clientX, clientY: ev.clientY }
+      }));
+    };
+    const up = (ev) => {
+      window.dispatchEvent(new CustomEvent("drop-svg", {
+        detail: { token, clientX: ev.clientX, clientY: ev.clientY }
+      }));
+      setDragging(false);
+      setGhost(null);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+
+  const isReady = !placed && !disabled;
+
+  return (
+    <>
+      <div
+        ref={ref}
+        className={`tokenChip ${placed ? "chipPlaced" : ""} ${dragging ? "chipDragging" : ""} ${disabled ? "chipDisabled" : ""}`}
+        onPointerDown={onPointerDown}
+        style={{ touchAction: "none" }}
+      >
+        <div className="chipCircle">
+          <span className="chipLetter">{token}</span>
+        </div>
+        <div className="chipMeta">
+          <div className="chipName">{subtitle}</div>
+          <div className="chipState">
+            {placed ? "ON FIELD" : isReady ? "READY" : "—"}
+          </div>
+        </div>
+      </div>
+      {dragging && ghost && (
+        <div
+          className="ghost"
+          style={{
+            left: ghost.x,
+            top: ghost.y,
+          }}
+        >
+          {token}
+        </div>
+      )}
+    </>
+  );
+}
+
+// =============================================================================
+// VERDICT PANEL
+// =============================================================================
+function Verdict({ verdict, onTryAgain, onNext, wrongOnce }) {
+  if (!verdict) return <div className="verdictSpacer" />;
+  if (verdict === "wrong") {
+    return (
+      <div className="verdict wrongV">
+        <div className="verdictIcon">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+            <path d="M6 6L18 18M18 6L6 18"/>
+          </svg>
+        </div>
+        <div className="verdictText">
+          <div className="verdictTitle">Not quite.</div>
+          <div className="verdictSub">Reset the tokens and look at the play name again.</div>
+        </div>
+        <button className="verdictBtn" onClick={onTryAgain}>Try Again</button>
+      </div>
+    );
+  }
+  return (
+    <div className="verdict correctV">
+      <div className="verdictIcon">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5 12L10 17L20 7"/>
+        </svg>
+      </div>
+      <div className="verdictText">
+        <div className="verdictTitle">{wrongOnce ? "Got it." : "On the money."}</div>
+        <div className="verdictSub">{wrongOnce ? "No first-try credit, but you got there." : "First try. Snap counted."}</div>
+      </div>
+      <button className="verdictBtn primary" onClick={onNext}>Next Play →</button>
+    </div>
+  );
+}
+
+// =============================================================================
+// PASS GAME SCREEN — image of a pass concept + multiple-choice name buttons
+// =============================================================================
+const PASS_GAME_CHOICES = 5;
+
+function PassGameScreen({ play, index, total, onAnswered, onNext, onQuit }) {
+  const [picked, setPicked] = useState(null); // chosen name
+  const [verdict, setVerdict] = useState(null); // null | "correct" | "wrong"
+  const [wrongOnce, setWrongOnce] = useState(false);
+  const [shake, setShake] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgError, setImgError] = useState(false);
+
+  // Build the choice set: correct answer + N-1 random distractors
+  const choices = useMemo(() => {
+    const others = PASS_PLAYS.filter(p => p.id !== play.id);
+    const distractors = shuffle(others).slice(0, PASS_GAME_CHOICES - 1);
+    return shuffle([play, ...distractors]);
+  }, [play.id]);
+
+  // Reset state on play change
+  useEffect(() => {
+    setPicked(null);
+    setVerdict(null);
+    setWrongOnce(false);
+    setShake(false);
+    setImgLoaded(false);
+    setImgError(false);
+  }, [play.id]);
+
+  const tryPick = useCallback((choice) => {
+    if (verdict === "correct") return;
+    if (choice.id === play.id) {
+      setPicked(choice.id);
+      setVerdict("correct");
+      onAnswered(!wrongOnce);
+    } else {
+      setPicked(choice.id);
+      setVerdict("wrong");
+      setWrongOnce(true);
+      setShake(true);
+      setTimeout(() => setShake(false), 500);
+    }
+  }, [play.id, verdict, wrongOnce, onAnswered]);
+
+  const tryAgain = useCallback(() => {
+    setPicked(null);
+    setVerdict(null);
+  }, []);
+
+  return (
+    <div className="screen play passgame">
+      <Header index={index} total={total} onQuit={onQuit} />
+
+      <div className="passQuestion">What play does this belong to?</div>
+
+      <div className={`passImageWrap${shake ? " shake" : ""}${verdict === "correct" ? " correct" : ""}${verdict === "wrong" ? " wrong" : ""}`}>
+        {!imgError ? (
+          <div className="passImageClip">
+            <img
+              src={play.img}
+              alt={`Pass concept`}
+              className={`passImage${imgLoaded ? " loaded" : ""}`}
+              onLoad={() => setImgLoaded(true)}
+              onError={() => setImgError(true)}
+              draggable={false}
+            />
+          </div>
+        ) : (
+          <div className="passImageError">
+            Couldn't load image<br/>
+            <code>{play.img}</code>
+          </div>
+        )}
+      </div>
+
+      <div className="passChoices">
+        {choices.map((c) => {
+          const isPicked = picked === c.id;
+          const isCorrectChoice = c.id === play.id;
+          let cls = "passChoice";
+          if (verdict === "correct" && isCorrectChoice) cls += " correct";
+          else if (verdict === "wrong" && isPicked) cls += " wrong";
+          else if (verdict === "correct" && isPicked) cls += " correct";
+          return (
+            <button
+              key={c.id}
+              className={cls}
+              disabled={verdict === "correct"}
+              onClick={() => tryPick(c)}
+            >{c.name}</button>
+          );
+        })}
+      </div>
+
+      <Verdict verdict={verdict} onTryAgain={tryAgain} onNext={onNext} wrongOnce={wrongOnce} />
+    </div>
+  );
+}
+
+// =============================================================================
+// RESULTS
+// =============================================================================
+function ResultsScreen({ score, total, attempts, onRestart }) {
+  const pct = Math.round((score / total) * 100);
+  const grade =
+    pct === 100 ? "PERFECT" :
+    pct >= 90 ? "ALL-CONFERENCE" :
+    pct >= 75 ? "STARTING LINEUP" :
+    pct >= 50 ? "PRACTICE SQUAD" :
+    "CHALK TALK";
+
+  return (
+    <div className="screen results">
+      <div className="resultGrade">{grade}</div>
+      <div className="resultScore">
+        <span className="resultScoreNum">{score}</span>
+        <span className="resultScoreOf">/ {total}</span>
+      </div>
+      <div className="resultMeta">
+        first-try accuracy · {pct}%<br />
+        total attempts · {attempts}
+      </div>
+      <button className="modeBtn primary" onClick={onRestart}>
+        <span className="modeName">RUN IT BACK</span>
+        <span className="modeMeta">new playbook order</span>
+      </button>
+    </div>
+  );
+}
+
+// =============================================================================
+// DEBUG SCREEN — shows every play with labels visible, for verifying positions.
+// =============================================================================
+function DebugScreen({ onBack, formations, edits, setEdits }) {
+  const [exportOpen, setExportOpen] = useState(false);
+
+  const grouped = useMemo(() => {
+    const order = ["HEARTS", "ACE", "SPADES", "CLUBS"];
+    const out = {};
+    for (const g of order) out[g] = formations.filter(f => f.group === g);
+    return out;
+  }, [formations]);
+
+  const editedCount = Object.keys(edits).length;
+
+  const updatePlayer = useCallback((formationId, playerKey, newPos) => {
+    setEdits(prev => {
+      const baseFormation = FORMATIONS.find(f => f.id === formationId);
+      const original = baseFormation?.players[playerKey];
+      const next = { ...prev };
+      const fEdits = { ...(next[formationId] || {}) };
+      if (original && original.x === newPos.x && original.y === newPos.y) {
+        delete fEdits[playerKey];
+      } else {
+        fEdits[playerKey] = { x: newPos.x, y: newPos.y };
+      }
+      if (Object.keys(fEdits).length === 0) delete next[formationId];
+      else next[formationId] = fEdits;
+      return next;
+    });
+  }, [setEdits]);
+
+  const resetFormation = useCallback((formationId) => {
+    setEdits(prev => {
+      if (!prev[formationId]) return prev;
+      const next = { ...prev };
+      delete next[formationId];
+      return next;
+    });
+  }, [setEdits]);
+
+  const resetAll = useCallback(() => {
+    if (editedCount === 0) return;
+    if (window.confirm(`Discard edits to ${editedCount} formation${editedCount === 1 ? "" : "s"}?`)) {
+      setEdits({});
+    }
+  }, [editedCount, setEdits]);
+
+  return (
+    <div className="screen debug">
+      <div className="debugHeader">
+        <button className="quitBtn" onClick={onBack} aria-label="Back">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M15 18l-6-6 6-6"/>
+          </svg>
+        </button>
+        <div className="debugTitle">
+          <div className="debugKicker">PLAYBOOK · EDITOR</div>
+          <div className="debugCount">{formations.length} plays</div>
+        </div>
+        <div className="debugToolbar">
+          {editedCount > 0 && (
+            <span className="debugEditCount">{editedCount} edited</span>
+          )}
+          <button
+            className="debugToolBtn"
+            onClick={resetAll}
+            disabled={editedCount === 0}
+          >Reset all</button>
+          <button
+            className="debugToolBtn primary"
+            onClick={() => setExportOpen(true)}
+          >Save / Export</button>
+        </div>
+      </div>
+
+      <div className="debugHint">
+        Drag any circle to fix its position. <b>x</b> snaps to half-step, <b>y</b> snaps to whole rows. Edits auto-save and apply to the drill.
+      </div>
+
+      <div className="debugScroll">
+        {Object.entries(grouped).map(([group, plays]) => (
+          <section key={group} className="debugSection">
+            <h2 className="debugGroupName">{group} <span className="debugGroupCount">({plays.length})</span></h2>
+            <div className="debugGrid">
+              {plays.map(f => (
+                <DebugCard
+                  key={f.id}
+                  formation={f}
+                  isEdited={!!edits[f.id]}
+                  onUpdatePlayer={updatePlayer}
+                  onReset={resetFormation}
+                />
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      {exportOpen && (
+        <ExportModal
+          formations={formations}
+          edits={edits}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function DebugCard({ formation, isEdited, onUpdatePlayer, onReset }) {
+  const svgRef = useRef(null);
+  const [dragging, setDragging] = useState(null); // { key, x, y } in formation coords
+
+  const occupiedCoords = useMemo(() => {
+    const m = new Map();
+    for (const [k, p] of Object.entries(formation.players)) {
+      m.set(`${p.x},${p.y}`, k);
+    }
+    return m;
+  }, [formation.players]);
+
+  const beginDrag = useCallback((label, e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const svg = svgRef.current;
+    if (!svg) return;
+    try { e.target.setPointerCapture(e.pointerId); } catch {}
+
+    const handleMove = (ev) => {
+      const rect = svg.getBoundingClientRect();
+      const sx = (ev.clientX - rect.left) * (FIELD_W / rect.width);
+      const sy = (ev.clientY - rect.top) * (FIELD_H / rect.height);
+      const fx = snapX(ungx(sx));
+      const fy = snapY(ungy(sy));
+      // Block drop on already-occupied coord (other than self)
+      const key = `${fx},${fy}`;
+      const occupant = occupiedCoords.get(key);
+      const blocked = occupant && occupant !== label;
+      setDragging({ key: label, x: fx, y: fy, blocked });
+    };
+
+    const handleUp = (ev) => {
+      try { e.target.releasePointerCapture(e.pointerId); } catch {}
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+
+      const rect = svg.getBoundingClientRect();
+      const sx = (ev.clientX - rect.left) * (FIELD_W / rect.width);
+      const sy = (ev.clientY - rect.top) * (FIELD_H / rect.height);
+      const fx = snapX(ungx(sx));
+      const fy = snapY(ungy(sy));
+      const occupant = occupiedCoords.get(`${fx},${fy}`);
+      const cur = formation.players[label];
+      const moved = cur.x !== fx || cur.y !== fy;
+      const blocked = occupant && occupant !== label;
+      if (moved && !blocked) onUpdatePlayer(formation.id, label, { x: fx, y: fy });
+      setDragging(null);
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+  }, [formation, occupiedCoords, onUpdatePlayer]);
+
+  return (
+    <div className={`debugCard${isEdited ? " edited" : ""}`}>
+      <div className="debugCardHeader">
+        <div className="debugCardName">
+          {formation.name}
+          {isEdited && <span className="editedDot" title="Has edits" />}
+        </div>
+        <div className="debugCardActions">
+          <div className="debugCardId">{formation.id}</div>
+          {isEdited && (
+            <button
+              className="cardResetBtn"
+              onClick={() => onReset(formation.id)}
+              title="Revert this play to original"
+            >revert</button>
+          )}
+        </div>
+      </div>
+      <div className="debugCardField">
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 ${FIELD_W} ${FIELD_H}`}
+          preserveAspectRatio="xMidYMid meet"
+          className="debugSvg editable"
+        >
+          <FieldGrid />
+          <line x1="0" y1={gy(0) - CELL / 2 - 4} x2={FIELD_W} y2={gy(0) - CELL / 2 - 4}
+                stroke="rgba(255,255,255,0.10)" strokeWidth="2" strokeDasharray="6 8" />
+          {dragging && (
+            <g className="dragGhost" pointerEvents="none">
+              <circle
+                cx={gx(dragging.x)} cy={gy(dragging.y)} r={R + 4}
+                fill="none"
+                stroke={dragging.blocked ? "var(--accent)" : "var(--good)"}
+                strokeWidth="2"
+                strokeDasharray="4 4"
+                opacity="0.9"
+              />
+            </g>
+          )}
+          {Object.entries(formation.players).map(([label, pos]) => (
+            <DraggableDebugToken
+              key={label}
+              label={label}
+              x={gx(pos.x)} y={gy(pos.y)}
+              isDragging={dragging?.key === label}
+              onPointerDown={(e) => beginDrag(label, e)}
+            />
+          ))}
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+function DraggableDebugToken({ label, x, y, isDragging, onPointerDown }) {
+  const isCenter = label === "C";
+  const isYF = label === "Y" || label === "F";
+  return (
+    <g
+      onPointerDown={onPointerDown}
+      style={{ cursor: isDragging ? "grabbing" : "grab", touchAction: "none" }}
+      opacity={isDragging ? 0.5 : 1}
+    >
+      <circle
+        cx={x} cy={y} r={R}
+        fill={isCenter ? "var(--ink)" : isYF ? "var(--accent-soft)" : "rgba(15,23,32,0.6)"}
+        stroke={isYF ? "var(--accent)" : "rgba(255,255,255,0.85)"}
+        strokeWidth="2.5"
+      />
+      <text
+        x={x} y={y}
+        textAnchor="middle" dominantBaseline="central"
+        style={{
+          fontSize: 22,
+          fontWeight: 800,
+          fill: isCenter ? "rgba(255,255,255,0.92)" : isYF ? "var(--accent)" : "rgba(255,255,255,0.92)",
+          fontFamily: "Archivo, sans-serif",
+          pointerEvents: "none",
+          userSelect: "none",
+        }}
+      >{label}</text>
+    </g>
+  );
+}
+
+function ExportModal({ formations, edits, onClose }) {
+  const [copied, setCopied] = useState(false);
+  const text = useMemo(() => serializeFormations(formations), [formations]);
+  const editedCount = Object.keys(edits).length;
+
+  const copy = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Fallback: select the textarea
+      const ta = document.querySelector(".exportTextarea");
+      if (ta) { ta.focus(); ta.select(); }
+    }
+  }, [text]);
+
+  return (
+    <div className="exportOverlay" onClick={onClose}>
+      <div className="exportModal" onClick={(e) => e.stopPropagation()}>
+        <div className="exportHeader">
+          <div>
+            <div className="debugKicker">EXPORT FORMATIONS</div>
+            <div className="exportSubtitle">
+              {editedCount === 0
+                ? "No edits — this is the current source."
+                : `${editedCount} formation${editedCount === 1 ? "" : "s"} edited. Copy and paste over the FORMATIONS array in playbook-drill.html.`}
+            </div>
+          </div>
+          <button className="exportClose" onClick={onClose} aria-label="Close">×</button>
+        </div>
+        <textarea
+          className="exportTextarea"
+          value={text}
+          readOnly
+          spellCheck={false}
+        />
+        <div className="exportFooter">
+          <button className="debugToolBtn primary" onClick={copy}>
+            {copied ? "Copied!" : "Copy to clipboard"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// =============================================================================
+// STYLES (one big block)
+// =============================================================================
+function Style() {
+  return (
+    <style>{`
+      @import url('https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:wght@400;500;700&family=Archivo:wght@400;500;700;800;900&display=swap');
+
+      :root {
+        --bg: #0a0d12;
+        --bg-elev: #11161e;
+        --bg-card: #161c26;
+        --line: rgba(255,255,255,0.08);
+        --ink: #050709;
+        --fg: #e9eef5;
+        --fg-dim: rgba(233,238,245,0.55);
+        --fg-quiet: rgba(233,238,245,0.35);
+        --accent: #e63946;
+        --accent-soft: rgba(230,57,70,0.18);
+        --good: #6dd28b;
+        --placed: #f5e3b3;
+      }
+
+      * { box-sizing: border-box; }
+
+      body, html, #root { margin: 0; padding: 0; background: var(--bg); }
+
+      .app {
+        font-family: 'Archivo', -apple-system, BlinkMacSystemFont, sans-serif;
+        color: var(--fg);
+        background:
+          radial-gradient(circle at 50% -10%, rgba(230,57,70,0.10), transparent 50%),
+          radial-gradient(circle at 90% 110%, rgba(109,210,139,0.06), transparent 50%),
+          var(--bg);
+        min-height: 100dvh;
+        max-width: 1292px;
+        margin: 0 auto;
+        position: relative;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        height: 100dvh;
+      }
+
+      .screen {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+
+      /* ---- START ---- */
+      .start {
+        padding: 28px 24px 24px;
+        gap: 0;
+        justify-content: space-between;
+      }
+
+      .gameTabs {
+        display: flex;
+        gap: 4px;
+        background: var(--bg-elev);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 4px;
+        margin-bottom: 18px;
+        align-self: stretch;
+      }
+      .gameTab {
+        flex: 1;
+        appearance: none;
+        background: transparent;
+        border: none;
+        color: var(--fg-dim);
+        font-family: 'Archivo', sans-serif;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        padding: 10px 12px;
+        border-radius: 999px;
+        cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease;
+      }
+      .gameTab:hover { color: var(--fg); }
+      .gameTab.active {
+        background: var(--accent);
+        color: white;
+        box-shadow: 0 4px 12px rgba(230,57,70,0.25);
+      }
+
+      .hero { padding-top: 12px; }
+
+      .kicker {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 11px;
+        letter-spacing: 0.18em;
+        color: var(--accent);
+        font-weight: 700;
+        margin-bottom: 16px;
+      }
+
+      .title {
+        font-family: 'Anton', sans-serif;
+        font-size: 88px;
+        line-height: 0.85;
+        letter-spacing: -0.02em;
+        margin: 0;
+        text-transform: uppercase;
+        background: linear-gradient(180deg, #ffffff 0%, #c2cad4 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+
+      .subtitle {
+        margin-top: 22px;
+        font-size: 17px;
+        line-height: 1.5;
+        color: var(--fg-dim);
+        max-width: 320px;
+      }
+      .subtitle b { color: var(--fg); font-weight: 700; }
+
+      .modeStack {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin-top: 24px;
+      }
+
+      .modeBtn {
+        appearance: none;
+        background: var(--bg-card);
+        border: 1px solid var(--line);
+        color: var(--fg);
+        padding: 18px 20px;
+        text-align: left;
+        font-family: inherit;
+        cursor: pointer;
+        border-radius: 14px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+      }
+      .modeBtn:active { transform: scale(0.98); }
+      .modeBtn:hover { border-color: rgba(255,255,255,0.18); background: #1a212c; }
+      .modeBtn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      .modeBtn.primary:hover { background: #f04757; border-color: #f04757; }
+
+      .modeName {
+        font-family: 'Anton', sans-serif;
+        font-size: 22px;
+        letter-spacing: 0.02em;
+      }
+      .modeMeta {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        opacity: 0.7;
+      }
+
+      .tip {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10.5px;
+        letter-spacing: 0.12em;
+        color: var(--fg-quiet);
+        text-align: center;
+        margin-top: 24px;
+        text-transform: uppercase;
+      }
+
+      .debugLink {
+        appearance: none;
+        background: transparent;
+        border: none;
+        color: var(--fg-dim);
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        padding: 12px;
+        margin-top: 12px;
+        cursor: pointer;
+        text-align: center;
+        transition: color 0.15s ease;
+      }
+      .debugLink:hover { color: var(--fg); }
+
+      /* ---- DEBUG ---- */
+      .debug {
+        padding: 12px 16px 24px;
+        gap: 0;
+        overflow: hidden;
+      }
+      .debugHeader {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+      .debugTitle { display: flex; flex-direction: column; }
+      .debugKicker {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10px;
+        letter-spacing: 0.18em;
+        color: var(--accent);
+        font-weight: 700;
+      }
+      .debugCount {
+        font-family: 'Anton', sans-serif;
+        font-size: 22px;
+        line-height: 1.1;
+        color: var(--fg);
+      }
+      .debugScroll {
+        flex: 1;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding-right: 4px;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(255,255,255,0.15) transparent;
+      }
+      .debugScroll::-webkit-scrollbar { width: 6px; }
+      .debugScroll::-webkit-scrollbar-thumb {
+        background: rgba(255,255,255,0.15);
+        border-radius: 999px;
+      }
+      .debugSection { margin-bottom: 28px; }
+      .debugGroupName {
+        font-family: 'Anton', sans-serif;
+        font-size: 26px;
+        letter-spacing: 0.04em;
+        color: var(--fg);
+        margin: 0 0 12px;
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--line);
+      }
+      .debugGroupCount {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 12px;
+        color: var(--fg-quiet);
+        margin-left: 4px;
+      }
+      .debugGrid {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .debugCard {
+        background: var(--bg-card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      .debugCardHeader {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        padding: 10px 14px 8px;
+      }
+      .debugCardName {
+        font-family: 'Anton', sans-serif;
+        font-size: 18px;
+        letter-spacing: 0.02em;
+        color: var(--fg);
+      }
+      .debugCardId {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 9px;
+        letter-spacing: 0.08em;
+        color: var(--fg-quiet);
+      }
+      .debugCardField {
+        background: var(--bg-elev);
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(255,255,255,0.15) transparent;
+      }
+      .debugCardField::-webkit-scrollbar { height: 6px; }
+      .debugCardField::-webkit-scrollbar-thumb {
+        background: rgba(255,255,255,0.15);
+      }
+      .debugSvg {
+        display: block;
+        height: 180px;
+        width: auto;
+        min-width: 100%;
+      }
+      .debugSvg.editable { touch-action: none; }
+
+      .debugToolbar {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .debugEditCount {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10px;
+        letter-spacing: 0.1em;
+        color: var(--accent);
+        text-transform: uppercase;
+        margin-right: 4px;
+      }
+      .debugToolBtn {
+        appearance: none;
+        background: var(--bg-card);
+        border: 1px solid var(--line);
+        color: var(--fg);
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        padding: 8px 12px;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+      }
+      .debugToolBtn:hover:not(:disabled) {
+        background: var(--bg-elev);
+        border-color: rgba(255,255,255,0.18);
+      }
+      .debugToolBtn:disabled { opacity: 0.4; cursor: default; }
+      .debugToolBtn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: white;
+      }
+      .debugToolBtn.primary:hover:not(:disabled) {
+        background: #d62b39;
+      }
+      .debugHint {
+        font-size: 12px;
+        color: var(--fg-dim);
+        margin-bottom: 12px;
+        line-height: 1.4;
+      }
+      .debugHint b { color: var(--fg); font-weight: 700; }
+
+      .debugCard.edited {
+        border-color: rgba(230,57,70,0.4);
+        box-shadow: 0 0 0 1px rgba(230,57,70,0.2);
+      }
+      .debugCardActions {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+      }
+      .editedDot {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--accent);
+        margin-left: 8px;
+        vertical-align: middle;
+      }
+      .cardResetBtn {
+        appearance: none;
+        background: transparent;
+        border: 1px solid var(--line);
+        color: var(--fg-dim);
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 9px;
+        letter-spacing: 0.1em;
+        padding: 3px 8px;
+        border-radius: 6px;
+        cursor: pointer;
+        text-transform: uppercase;
+      }
+      .cardResetBtn:hover {
+        color: var(--fg);
+        border-color: rgba(255,255,255,0.2);
+      }
+
+      .exportOverlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(5,7,9,0.75);
+        backdrop-filter: blur(4px);
+        z-index: 100;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .exportModal {
+        background: var(--bg-card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        max-width: 900px;
+        width: 100%;
+        max-height: 80vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .exportHeader {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        padding: 16px 18px 12px;
+        gap: 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      .exportSubtitle {
+        font-size: 12px;
+        color: var(--fg-dim);
+        margin-top: 6px;
+        line-height: 1.4;
+      }
+      .exportClose {
+        appearance: none;
+        background: transparent;
+        border: none;
+        color: var(--fg-dim);
+        font-size: 28px;
+        line-height: 1;
+        cursor: pointer;
+        padding: 0 6px;
+      }
+      .exportClose:hover { color: var(--fg); }
+      .exportTextarea {
+        flex: 1;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 11px;
+        line-height: 1.5;
+        background: var(--bg);
+        color: var(--fg);
+        border: none;
+        padding: 16px 18px;
+        resize: none;
+        outline: none;
+        min-height: 320px;
+      }
+      .exportFooter {
+        padding: 12px 18px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        justify-content: flex-end;
+      }
+
+      /* ---- PLAY ---- */
+      .play {
+        padding: 12px 16px 16px;
+        gap: 14px;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .quitBtn {
+        appearance: none;
+        background: transparent;
+        border: 1px solid var(--line);
+        color: var(--fg-dim);
+        width: 32px;
+        height: 32px;
+        border-radius: 999px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex: 0 0 32px;
+      }
+      .quitBtn:hover { color: var(--fg); border-color: rgba(255,255,255,0.2); }
+
+      /* ---- PASS GAME ---- */
+      .play.passgame {
+        justify-content: flex-start;
+      }
+      .passQuestion {
+        font-family: 'Anton', sans-serif;
+        font-size: 28px;
+        line-height: 1.1;
+        letter-spacing: 0.01em;
+        color: var(--fg);
+        text-align: center;
+        margin-top: 8px;
+      }
+      .passImageWrap {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--bg-elev);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        overflow: hidden;
+        padding: 12px;
+        transition: border-color 0.2s ease, box-shadow 0.3s ease;
+      }
+      .passImageWrap.correct {
+        border-color: var(--good);
+        box-shadow: inset 0 0 0 1px var(--good), 0 0 24px rgba(109,210,139,0.18);
+      }
+      .passImageWrap.wrong {
+        border-color: var(--accent);
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
+      .passImageWrap.shake { animation: shake 0.45s cubic-bezier(.36,.07,.19,.97) both; }
+      .passImageClip {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        aspect-ratio: 12 / 7;
+        width: 100%;
+        overflow: hidden;
+        border-radius: 8px;
+      }
+      .passImage {
+        height: auto;
+        width: auto;
+        object-fit: contain;
+        opacity: 0;
+        transition: opacity 0.2s ease;
+        user-select: none;
+        -webkit-user-drag: none;
+      }
+      .passImage.loaded { opacity: 1; }
+      .passImageError {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 12px;
+        color: var(--fg-dim);
+        text-align: center;
+        line-height: 1.6;
+      }
+      .passImageError code {
+        color: var(--accent);
+        font-size: 11px;
+      }
+      .passChoices {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        justify-content: center;
+      }
+      .passChoice {
+        appearance: none;
+        background: var(--bg-card);
+        border: 1px solid var(--line);
+        color: var(--fg);
+        font-family: 'Archivo', sans-serif;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        padding: 12px 16px;
+        border-radius: 999px;
+        cursor: pointer;
+        transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+        min-width: 90px;
+      }
+      .passChoice:hover:not(:disabled) {
+        background: var(--bg-elev);
+        border-color: rgba(255,255,255,0.18);
+      }
+      .passChoice:active:not(:disabled) { transform: scale(0.97); }
+      .passChoice:disabled { cursor: default; opacity: 0.55; }
+      .passChoice.correct {
+        background: rgba(109,210,139,0.15);
+        border-color: var(--good);
+        color: var(--good);
+        opacity: 1;
+      }
+      .passChoice.wrong {
+        background: rgba(230,57,70,0.15);
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      .progressTrack {
+        flex: 1;
+        height: 28px;
+        background: var(--bg-card);
+        border-radius: 999px;
+        position: relative;
+        overflow: hidden;
+        border: 1px solid var(--line);
+      }
+      .progressFill {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: linear-gradient(90deg, var(--accent) 0%, #ff6b6b 100%);
+        border-radius: 999px;
+        transition: width 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
+      .progressLabel {
+        position: relative;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        color: var(--fg);
+        font-weight: 700;
+        mix-blend-mode: difference;
+      }
+
+      .playName {
+        font-family: 'Anton', sans-serif;
+        font-size: 44px;
+        line-height: 1;
+        letter-spacing: 0.01em;
+        text-transform: uppercase;
+        margin: 4px 0 0;
+        color: var(--fg);
+      }
+      .groupBadge {
+        display: inline-block;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10px;
+        letter-spacing: 0.18em;
+        color: var(--accent);
+        font-weight: 700;
+        padding: 4px 10px;
+        background: var(--accent-soft);
+        border-radius: 4px;
+        align-self: flex-start;
+        margin-top: -4px;
+      }
+
+      /* ---- FIELD ---- */
+      .fieldArea {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-height: 0;
+      }
+
+      .minimapWrap {
+        display: flex;
+        justify-content: center;
+        background: var(--bg-elev);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 6px 8px;
+        position: relative;
+      }
+      .minimap {
+        height: 72px;
+        aspect-ratio: 7 / 2;
+        display: block;
+        cursor: ew-resize;
+        touch-action: none;
+      }
+
+      .fieldScroll {
+        flex: 1;
+        align-content: center;
+        background:
+          linear-gradient(180deg, rgba(255,255,255,0.02) 0%, transparent 100%),
+          var(--bg-elev);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        position: relative;
+        min-height: 200px;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(255,255,255,0.15) transparent;
+        transition: border-color 0.2s ease, box-shadow 0.3s ease;
+      }
+      .fieldScroll::-webkit-scrollbar { height: 6px; }
+      .fieldScroll::-webkit-scrollbar-thumb {
+        background: rgba(255,255,255,0.15);
+        border-radius: 999px;
+      }
+      .fieldScroll.correct {
+        border-color: var(--good);
+        box-shadow: inset 0 0 0 1px var(--good), 0 0 24px rgba(109,210,139,0.18);
+      }
+      .fieldScroll.wrong {
+        border-color: var(--accent);
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
+      .fieldScroll.shake { animation: shake 0.45s cubic-bezier(.36,.07,.19,.97) both; }
+
+      @keyframes shake {
+        10%, 90% { transform: translateX(-1px); }
+        20%, 80% { transform: translateX(2px); }
+        30%, 50%, 70% { transform: translateX(-4px); }
+        40%, 60% { transform: translateX(4px); }
+      }
+
+      @media (min-width: 1292px) {
+        .minimapWrap { display: none; }
+        .fieldScroll {
+          max-height: 300px;
+          overflow-x: hidden;
+        }
+      }
+
+      .fieldSvg {
+        height: 100%;
+        max-height: 280px;
+        width: auto;
+        min-width: 100%;
+        display: block;
+      }
+
+      .tokenLabel {
+        font-family: 'Archivo', sans-serif;
+        user-select: none;
+      }
+
+      .dropPulse { animation: dropPulse 1.2s ease-in-out infinite; }
+      @keyframes dropPulse {
+        0%, 100% { transform: scale(1); opacity: 1; transform-origin: center; }
+        50% { opacity: 0.65; }
+      }
+
+      .placedToken { transition: transform 0.2s ease; }
+      .tCorrect circle { animation: pop 0.4s cubic-bezier(0.2, 1.4, 0.4, 1); }
+      @keyframes pop {
+        0% { transform: scale(0.8); transform-origin: center; }
+        60% { transform: scale(1.15); }
+        100% { transform: scale(1); }
+      }
+
+      /* ---- DRAWER ---- */
+      .drawer {
+        background: var(--bg-card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 12px 14px 14px;
+      }
+      .drawerLabel {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10px;
+        letter-spacing: 0.18em;
+        color: var(--fg-quiet);
+        font-weight: 700;
+        margin-bottom: 10px;
+      }
+      .drawerTokens {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+
+      .tokenChip {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 12px;
+        background: var(--bg-elev);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        cursor: grab;
+        user-select: none;
+        transition: transform 0.1s ease, opacity 0.15s ease, border-color 0.15s ease;
+      }
+      .tokenChip:active { cursor: grabbing; transform: scale(0.97); }
+      .tokenChip:hover { border-color: rgba(255,255,255,0.16); }
+      .chipPlaced { opacity: 0.45; }
+      .chipDisabled { opacity: 0.4; cursor: not-allowed; }
+      .chipDragging { opacity: 0.3; }
+
+      .chipCircle {
+        width: 38px; height: 38px;
+        border-radius: 50%;
+        background: var(--placed);
+        color: var(--ink);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: 'Archivo', sans-serif;
+        font-weight: 800;
+        font-size: 20px;
+        flex: 0 0 38px;
+      }
+      .chipMeta { display: flex; flex-direction: column; min-width: 0; }
+      .chipName {
+        font-weight: 700;
+        font-size: 13px;
+        color: var(--fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .chipState {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 9.5px;
+        letter-spacing: 0.14em;
+        color: var(--fg-quiet);
+        margin-top: 2px;
+      }
+
+      .ghost {
+        position: fixed;
+        pointer-events: none;
+        width: 52px; height: 52px;
+        border-radius: 50%;
+        background: var(--placed);
+        color: var(--ink);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: 'Archivo', sans-serif;
+        font-weight: 800;
+        font-size: 26px;
+        z-index: 9999;
+        transform: translate(-50%, -50%);
+        box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      }
+
+      /* ---- VERDICT ---- */
+      .verdictSpacer { height: 0; }
+
+      .verdict {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 14px;
+        border-radius: 14px;
+        animation: slideUp 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
+      @keyframes slideUp {
+        from { transform: translateY(8px); opacity: 0; }
+        to { transform: translateY(0); opacity: 1; }
+      }
+
+      .correctV {
+        background: rgba(109,210,139,0.12);
+        border: 1px solid rgba(109,210,139,0.4);
+        color: var(--good);
+      }
+      .wrongV {
+        background: rgba(230,57,70,0.12);
+        border: 1px solid rgba(230,57,70,0.4);
+        color: var(--accent);
+      }
+
+      .verdictIcon {
+        width: 40px; height: 40px;
+        border-radius: 50%;
+        background: rgba(255,255,255,0.08);
+        display: flex; align-items: center; justify-content: center;
+        flex: 0 0 40px;
+      }
+      .verdictText { flex: 1; min-width: 0; }
+      .verdictTitle {
+        font-family: 'Anton', sans-serif;
+        font-size: 20px;
+        letter-spacing: 0.02em;
+        color: var(--fg);
+      }
+      .verdictSub {
+        font-size: 12px;
+        color: var(--fg-dim);
+        margin-top: 2px;
+      }
+      .verdictBtn {
+        appearance: none;
+        background: rgba(255,255,255,0.08);
+        border: 1px solid rgba(255,255,255,0.15);
+        color: var(--fg);
+        padding: 10px 14px;
+        border-radius: 10px;
+        font-family: 'Archivo', sans-serif;
+        font-weight: 700;
+        font-size: 13px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .verdictBtn:hover { background: rgba(255,255,255,0.12); }
+      .verdictBtn.primary {
+        background: var(--good);
+        border-color: var(--good);
+        color: var(--ink);
+      }
+      .verdictBtn.primary:hover { background: #82d99c; border-color: #82d99c; }
+
+      /* ---- RESULTS ---- */
+      .results {
+        padding: 32px 24px;
+        justify-content: center;
+        align-items: center;
+        text-align: center;
+      }
+      .resultGrade {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 12px;
+        letter-spacing: 0.22em;
+        color: var(--accent);
+        font-weight: 700;
+        margin-bottom: 10px;
+      }
+      .resultScore {
+        font-family: 'Anton', sans-serif;
+        line-height: 0.85;
+        margin-bottom: 24px;
+      }
+      .resultScoreNum {
+        font-size: 144px;
+        background: linear-gradient(180deg, #fff 0%, #b9c1cb 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      .resultScoreOf {
+        font-size: 56px;
+        color: var(--fg-quiet);
+        margin-left: 4px;
+      }
+      .resultMeta {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        color: var(--fg-dim);
+        line-height: 1.7;
+        margin-bottom: 36px;
+      }
+    `}</style>
+  );
+}
+
+
+ReactDOM.createRoot(document.getElementById("root")).render(<PlaybookDrill />);
+  </script>
+</body>
+</html>
